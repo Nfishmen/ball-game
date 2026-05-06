@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>超级马里奥风格 - 跳跃收集金币</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+        body {
+            background: linear-gradient(145deg, #0a2f5a 0%, #0a1f3a 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Courier New', 'Monaco', 'VT323', monospace;
+            padding: 20px;
+        }
+        .game-container {
+            background: #000;
+            border-radius: 24px;
+            padding: 12px;
+            box-shadow: 0 20px 35px rgba(0,0,0,0.5), inset 0 0 0 2px rgba(255,255,255,0.2);
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 16px;
+            box-shadow: 0 0 0 3px #f7c56e, 0 0 0 6px #d48d3a;
+            cursor: pointer;
+        }
+        .info-panel {
+            margin-top: 18px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #2c1e12;
+            padding: 12px 25px;
+            border-radius: 60px;
+            color: #f5e56b;
+            text-shadow: 2px 2px 0 #7a3e1a;
+            font-weight: bold;
+            letter-spacing: 1px;
+            box-shadow: inset 0 1px 3px rgba(0,0,0,0.5), 0 4px 8px rgba(0,0,0,0.3);
+        }
+        .score-box, .coins-box {
+            background: #1f1408;
+            padding: 5px 18px;
+            border-radius: 32px;
+            font-size: 26px;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-shadow: inset 0 1px 3px #ffef9e, 0 2px 4px black;
+        }
+        .score-box span:first-child, .coins-box span:first-child {
+            font-size: 20px;
+            background: #d6883b;
+            padding: 4px 12px;
+            border-radius: 40px;
+            color: #2c1a07;
+        }
+        .restart-btn {
+            background: #e25822;
+            border: none;
+            font-family: inherit;
+            font-size: 22px;
+            font-weight: bold;
+            padding: 6px 22px;
+            border-radius: 50px;
+            color: #ffec9f;
+            text-shadow: 1px 1px 0 #84200c;
+            cursor: pointer;
+            transition: 0.1s linear;
+            box-shadow: 0 5px 0 #84200c;
+        }
+        .restart-btn:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px 0 #84200c;
+        }
+        .controls {
+            margin-top: 16px;
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            background: #1e2a2e;
+            padding: 8px 20px;
+            border-radius: 80px;
+            width: fit-content;
+            margin-left: auto;
+            margin-right: auto;
+            backdrop-filter: blur(2px);
+        }
+        .control-key {
+            background: #0f0f0f;
+            color: #f7c56e;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 18px;
+            font-weight: bold;
+            font-family: monospace;
+            box-shadow: inset 0 -2px 0 #5a5a5a, 0 2px 6px black;
+        }
+        @media (max-width: 600px) {
+            .control-key { font-size: 14px; padding: 5px 12px; }
+            .score-box, .coins-box { font-size: 20px; padding: 3px 12px; }
+            .restart-btn { font-size: 18px; padding: 4px 16px; }
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="900" height="400"></canvas>
+        <div class="info-panel">
+            <div class="score-box">
+                <span>⭐ SCORE</span>
+                <span id="scoreValue">0</span>
+            </div>
+            <div class="coins-box">
+                <span>🪙 COINS</span>
+                <span id="coinCount">0</span>
+            </div>
+            <button class="restart-btn" id="restartButton">🍄 START OVER</button>
+        </div>
+        <div class="controls">
+            <div class="control-key">◀  LEFT</div>
+            <div class="control-key">▶  RIGHT</div>
+            <div class="control-key">▲  JUMP (SPACE)</div>
+            <div class="control-key">🔄  R</div>
+        </div>
+        <div style="text-align: center; margin-top: 12px; font-size: 13px; color: #d4c48e;">收集金币！躲避敌人？其实敌人是可爱的移动蘑菇怪~ 踩扁它们！</div>
+    </div>
+</div>
+
+<script>
+    (function(){
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const GROUND_Y = 340;
+        const GRAVITY = 0.8;
+        const JUMP_POWER = -12;
+        
+        let player = {
+            x: 80,
+            y: GROUND_Y - 32,
+            width: 28,
+            height: 32,
+            vx: 0,
+            vy: 0,
+            faceRight: true,
+            grounded: false,
+            animFrame: 0,
+            invincibleTimer: 0,
+        };
+        
+        let cameraX = 0;
+        const WORLD_WIDTH = 2800;
+        
+        let coins = [];
+        let enemies = [];
+        
+        let score = 0;
+        let collectedCoins = 0;
+        
+        let gameOver = false;
+        let gameWin = false;
+        
+        const keys = { ArrowLeft: false, ArrowRight: false, Space: false };
+        let jumpRequest = false;
+        
+        function initGame() {
+            player = {
+                x: 80,
+                y: GROUND_Y - 32,
+                width: 28,
+                height: 32,
+                vx: 0,
+                vy: 0,
+                faceRight: true,
+                grounded: false,
+                animFrame: 0,
+                invincibleTimer: 0,
+            };
+            cameraX = 0;
+            score = 0;
+            collectedCoins = 0;
+            gameOver = false;
+            gameWin = false;
+            jumpRequest = false;
+            
+            coins = [];
+            for (let x = 120; x < WORLD_WIDTH - 100; x += 95) {
+                let yOff = 0;
+                if (Math.floor(x / 95) % 3 === 0) yOff = -38;
+                else if (Math.floor(x / 95) % 3 === 1) yOff = -18;
+                else yOff = -8;
+                let yPos = GROUND_Y - 22 + yOff;
+                if (yPos < 40) yPos = 40;
+                coins.push({ x: x, y: yPos, width: 16, height: 16, collected: false });
+            }
+            for (let i = 0; i < 12; i++) {
+                let randX = 400 + Math.random() * (WORLD_WIDTH - 600);
+                let yPos = GROUND_Y - 28 - Math.random() * 45;
+                if (yPos < 45) yPos = 45;
+                coins.push({ x: randX, y: yPos, width: 16, height: 16, collected: false });
+            }
+            
+            enemies = [];
+            const enemyPositions = [420, 780, 1150, 1550, 1980, 2350, 2600];
+            for (let pos of enemyPositions) {
+                enemies.push({ x: pos, y: GROUND_Y - 28, width: 28, height: 28, direction: 1, speed: 0.85, alive: true });
+            }
+            for (let i=0;i<5;i++) {
+                let xp = 900 + Math.random() * 1600;
+                enemies.push({ x: xp, y: GROUND_Y - 28, width: 28, height: 28, direction: Math.random() > 0.5 ? 1 : -1, speed: 0.7 + Math.random()*0.5, alive: true });
+            }
+            
+            updateUI();
+        }
+        
+        function updateUI() {
+            document.getElementById('scoreValue').innerText = score;
+            document.getElementById('coinCount').innerText = collectedCoins;
+        }
+        
+        function rectCollide(r1, r2) {
+            return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+        }
+        
+        function updatePhysics() {
+            if (gameOver || gameWin) return;
+            
+            let acc = 0;
+            if (keys.ArrowLeft) acc = -0.65;
+            if (keys.ArrowRight) acc = 0.65;
+            player.vx += acc;
+            player.vx *= 0.92;
+            if (player.vx > 5.8) player.vx = 5.8;
+            if (player.vx < -5.8) player.vx = -5.8;
+            
+            if (jumpRequest && player.grounded) {
+                player.vy = JUMP_POWER;
+                player.grounded = false;
+                jumpRequest = false;
+            }
+            
+            player.vy += GRAVITY;
+            
+            let newX = player.x + player.vx;
+            if (newX > 20 && newX + player.width < WORLD_WIDTH - 20) player.x = newX;
+            else if (newX <= 20) player.x = 20;
+            else if (newX + player.width >= WORLD_WIDTH - 20) player.x = WORLD_WIDTH - player.width - 20;
+            
+            let newY = player.y + player.vy;
+            if (newY + player.height >= GROUND_Y) {
+                player.y = GROUND_Y - player.height;
+                player.vy = 0;
+                player.grounded = true;
+            } else {
+                player.y = newY;
+                player.grounded = false;
+            }
+            if (player.y < 40) player.y = 40;
+            
+            // 相机跟随
+            let targetCam = player.x + player.width/2 - canvas.width/2;
+            targetCam = Math.min(Math.max(targetCam, 0), WORLD_WIDTH - canvas.width);
+            cameraX = cameraX * 0.9 + targetCam * 0.1;
+            
+            // 金币碰撞
+            for (let coin of coins) {
+                if (!coin.collected && rectCollide({x: player.x, y: player.y, w: player.width, h: player.height},
+                                                    {x: coin.x, y: coin.y, w: coin.width, h: coin.height})) {
+                    coin.collected = true;
+                    collectedCoins++;
+                    score += 10;
+                    updateUI();
+                }
+            }
+            
+            // 敌人碰撞 (踩踏判定)
+            for (let i=0; i<enemies.length; i++) {
+                const e = enemies[i];
+                if (!e.alive) continue;
+                if (rectCollide({x: player.x, y: player.y, w: player.width, h: player.height},
+                                {x: e.x, y: e.y, w: e.width, h: e.height})) {
+                    // 判断是否踩在敌人顶部 (玩家向下且玩家底部高于敌人中心)
+                    let isStomp = player.vy > 0 && (player.y + player.height - e.y) <= 12;
+                    if (isStomp) {
+                        e.alive = false;
+                        player.vy = -8;
+                        score += 20;
+                        updateUI();
+                    } else {
+                        // 受伤逻辑（简单无敌帧）
+                        if (player.invincibleTimer <= 0) {
+                            player.invincibleTimer = 45;
+                            score = Math.max(0, score - 15);
+                            updateUI();
+                            player.x = Math.max(20, player.x - 40);
+                            if (player.x + player.width > WORLD_WIDTH-20) player.x = WORLD_WIDTH - player.width - 20;
+                        }
+                    }
+                }
+            }
+            
+            // 更新敌人移动
+            for (let e of enemies) {
+                if (!e.alive) continue;
+                let newX = e.x + e.direction * e.speed;
+                if (newX <= 30 || newX + e.width >= WORLD_WIDTH - 30) e.direction *= -1;
+                else e.x = newX;
+            }
+            
+            // 无敌帧递减
+            if (player.invincibleTimer > 0) player.invincibleTimer--;
+            
+            // 胜利条件：收集所有金币
+            let allCollected = coins.length > 0 && coins.every(c => c.collected);
+            if (allCollected && !gameWin) {
+                gameWin = true;
+            }
+        }
+        
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // 天空渐变
+            let grad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+            grad.addColorStop(0, "#6fc5ff");
+            grad.addColorStop(1, "#b0e0ff");
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, GROUND_Y-10);
+            ctx.fillStyle = "#6b3e1a";
+            ctx.fillRect(0, GROUND_Y-8, canvas.width, 8);
+            ctx.fillStyle = "#3e8c3e";
+            for (let i=0; i<20; i++) {
+                ctx.fillRect(i*70 + (cameraX*0.6)%70, GROUND_Y-12, 25, 12);
+            }
+            
+            // 绘制物体（相对相机偏移）
+            function drawWorld() {
+                ctx.save();
+                ctx.translate(-cameraX, 0);
+                // 金币
+                for (let coin of coins) {
+                    if (!coin.collected) {
+                        ctx.fillStyle = "#f7d44a";
+                        ctx.shadowBlur = 8;
+                        ctx.shadowColor = "gold";
+                        ctx.beginPath();
+                        ctx.arc(coin.x+coin.width/2, coin.y+coin.height/2, 10, 0, Math.PI*2);
+                        ctx.fill();
+                        ctx.fillStyle = "#e8b330";
+                        ctx.beginPath();
+                        ctx.arc(coin.x+coin.width/2, coin.y+coin.height/2, 5, 0, Math.PI*2);
+                        ctx.fill();
+                    }
+                }
+                // 敌人
+                for (let e of enemies) {
+                    if (!e.alive) continue;
+                    ctx.fillStyle = "#b85c1a";
+                    ctx.shadowBlur = 2;
+                    ctx.fillRect(e.x, e.y, e.width, e.height);
+                    ctx.fillStyle = "#4a2a0a";
+                    ctx.fillRect(e.x+4, e.y-4, 6, 6);
+                    ctx.fillRect(e.x+e.width-10, e.y-4, 6, 6);
+                }
+                // 玩家 (马里奥风格)
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = "#e52525";
+                ctx.fillRect(player.x, player.y, player.width, player.height);
+                ctx.fillStyle = "#f0c080";
+                ctx.fillRect(player.x+4, player.y-4, player.width-8, 6);
+                ctx.fillStyle = "#2c1e15";
+                ctx.fillRect(player.x+6, player.y+6, 5, 8);
+                ctx.fillRect(player.x+player.width-11, player.y+6, 5, 8);
+                if (player.faceRight) {
+                    ctx.fillStyle = "white";
+                    ctx.fillRect(player.x+player.width-6, player.y+8, 4, 4);
+                } else {
+                    ctx.fillStyle = "white";
+                    ctx.fillRect(player.x+2, player.y+8, 4, 4);
+                }
+                ctx.restore();
+            }
+            drawWorld();
+            
+            if (gameWin) {
+                ctx.font = "bold 36 monospace";
+                ctx.fillStyle = "#ffd966";
+                ctx.shadowBlur = 0;
+                ctx.fillText("✨ YOU WIN! ✨", canvas.width/2-130, 150);
+                ctx.font = "20px monospace";
+                ctx.fillStyle = "white";
+                ctx.fillText("点击 RESTART 继续冒险", canvas.width/2-140, 220);
+            } else if (gameOver) {
+                ctx.font = "bold 36 monospace";
+                ctx.fillStyle = "#ff6666";
+                ctx.fillText("GAME OVER", canvas.width/2-100, 150);
+            }
+        }
+        
+        function gameLoop() {
+            updatePhysics();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 键盘事件
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                jumpRequest = true;
+                keys.Space = true;
+            }
+            if (e.code === 'ArrowLeft') { keys.ArrowLeft = true; player.faceRight = false; e.preventDefault(); }
+            if (e.code === 'ArrowRight') { keys.ArrowRight = true; player.faceRight = true; e.preventDefault(); }
+            if (e.code === 'KeyR') {
+                e.preventDefault();
+                initGame();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight') keys.ArrowRight = false;
+            if (e.code === 'Space') keys.Space = false;
+        });
+        document.getElementById('restartButton').addEventListener('click', () => {
+            initGame();
+        });
+        
+        initGame();
+        gameLoop();
+    })();
+</script>
+</body>
+</html>
