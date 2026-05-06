@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小球跳跃染色彩 - 向前版</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+(function() {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  /* ========== 画布 ========== */
+  const W = 800, H = 600;
+  canvas.width = W; canvas.height = H;
+
+  /* ========== 可调参数 ========== */
+  const PLATFORM_Y       = 480;
+  const PLATFORM_W       = 120;
+  const PLATFORM_H       = 22;
+  const BALL_R           = 16;
+  const GRAVITY          = 1600;
+  const BOUNCE_VY        = -800;
+  const MOUSE_SENSITIVITY = 5;
+  const FLY_DISTANCE     = 350;
+  const TRANSITION_DUR   = 0.55;
+
+  /* ========== 颜色池 ========== */
+  const COLORS = [
+    '#000000', '#FF4444', '#FFD700', '#4488FF', '#44DD44', '#CC44FF'
+  ];
+
+  /* ========== 缓动函数 ========== */
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const easeOutBack  = t => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  /* ========== 游戏状态 ========== */
+  let score, ball, platforms, gameOver, mouseX, lastTime = 0;
+  let transition = null;   // { olds, t }
+  let speedLines = [];      // 速度线
+  let bgFlow = 0;           // 背景流动量
+
+  /* ========== 背景网格 ========== */
+  const bgGrid = [];
+  for (let y = 0; y < H + 40; y += 40) {
+    bgGrid.push({ y, a: 0.03 + Math.random() * 0.04 });
+  }
+
+  /* ========== 初始化 ========== */
+  function init() {
+    score = 0;
+    ball = {
+      x: W / 2, y: PLATFORM_Y - BALL_R, vy: BOUNCE_VY,
+      color: COLORS[0], scale: 1
+    };
+    mouseX = ball.x;
+    gameOver = false;
+    transition = null;
+    speedLines = [];
+    bgFlow = 0;
+    generatePlatforms();
+  }
+
+  /* ========== 生成板子 ========== */
+  function generatePlatforms() {
+    const gap = (W - 3 * PLATFORM_W) / 4;
+    platforms = [];
+    const matchIdx = Math.floor(Math.random() * 3);
+    for (let i = 0; i < 3; i++) {
+      platforms.push({
+        x: gap + i * (PLATFORM_W + gap),
+        w: PLATFORM_W, h: PLATFORM_H,
+        color: i === matchIdx ? ball.color : randColor()
+      });
+    }
+  }
+
+  function randColor() {
+    return COLORS[Math.floor(Math.random() * COLORS.length)];
+  }
+
+  /* ========== 转场：板子流动 + 速度线 ========== */
+  function startTransition() {
+    const olds = platforms.map(p => ({
+      x: p.x, w: p.w, h: p.h, color: p.color, offset: 0, alpha: 1
+    }));
+    generatePlatforms();
+    transition = { olds, t: 0 };
+
+    // 速度线
+    speedLines = [];
+    for (let i = 0; i < 18; i++) {
+      speedLines.push({
+        x: Math.random() * W,
+        y: PLATFORM_Y + Math.random() * 80 - 40,
+        len: 30 + Math.random() * 70,
+        speed: 400 + Math.random() * 600,
+        alpha: 0.25 + Math.random() * 0.45,
+        life: 1
+      });
+    }
+    bgFlow = 1;
+  }
+
+  /* ========== 每帧更新 ========== */
+  function update(dt) {
+    if (gameOver) {
+      if (transition) { transition = null; speedLines = []; }
+      bgFlow = Math.max(0, bgFlow - dt * 2);
+      return;
+    }
+
+    // 鼠标横向控制
+    ball.x += (mouseX - ball.x) * Math.min(1, MOUSE_SENSITIVITY * dt);
+    ball.x = Math.max(BALL_R, Math.min(W - BALL_R, ball.x));
+
+    // 重力
+    ball.vy += GRAVITY * dt;
+    ball.y  += ball.vy * dt;
+
+    // 着陆脉冲衰减
+    if (ball.scale > 1) ball.scale = Math.max(1, ball.scale - dt * 4);
+
+    // ── 转场动画 ──
+    if (transition) {
+      transition.t += dt;
+      const raw = Math.min(1, transition.t / TRANSITION_DUR);
+
+      for (let i = 0; i < transition.olds.length; i++) {
+        const stagger = i * 0.06;
+        const t = Math.max(0, Math.min(1, (raw - stagger) / Math.max(0.001, 1 - stagger)));
+        const e = easeOutCubic(t);
+        transition.olds[i].offset = -FLY_DISTANCE * e;
+        transition.olds[i].alpha  = 1 - e;
+      }
+      for (let i = 0; i < platforms.length; i++) {
+        const stagger = i * 0.07;
+        const t = Math.max(0, Math.min(1, (raw - stagger) / Math.max(0.001, 1 - stagger)));
+        platforms[i]._flyIn = FLY_DISTANCE * (1 - easeOutBack(t));
+      }
+      if (raw >= 1) {
+        transition = null;
+        for (const p of platforms) delete p._flyIn;
+      }
+    }
+
+    // 速度线
+    for (const sl of speedLines) { sl.y -= sl.speed * dt; sl.life -= dt / 0.5; }
+    speedLines = speedLines.filter(sl => sl.life > 0);
+
+    // 背景流动衰减
+    if (bgFlow > 0 && !transition) bgFlow = Math.max(0, bgFlow - dt * 1.8);
+
+    // ═══ 落地检测 ═══
+    if (ball.vy > 0 && ball.y + BALL_R >= PLATFORM_Y) {
+      let landed = false;
+      for (const p of platforms) {
+        if (ball.x + BALL_R >= p.x && ball.x - BALL_R <= p.x + p.w) {
+          landed = true;
+          if (p.color === ball.color) {
+            score++;
+            ball.color = p.color;
+            ball.y     = PLATFORM_Y - BALL_R;
+            ball.vy    = BOUNCE_VY;
+            ball.scale = 1.35;
+            startTransition();
+          } else {
+            gameOver = true;
+          }
+          break;
+        }
+      }
+      if (!landed) gameOver = true;
+    }
+
+    if (ball.y - BALL_R > H) gameOver = true;
+  }
+
+  /* ========== 绘制单板 ========== */
+  function drawPlatform(x, y, w, h, color, alpha) {
+    ctx.globalAlpha = alpha != null ? alpha : 1;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 5); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 5); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  /* ========== 渲染 ========== */
+  function draw() {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    // 背景流动网格
+    const flowOffset = bgFlow * 200;
+    ctx.strokeStyle = 'rgba(255,255,255,0.04)'; ctx.lineWidth = 0.5;
+    for (const g of bgGrid) {
+      const yy = (g.y + flowOffset) % (H + 40) - 20;
+      if (yy < 0 || yy > H) continue;
+      ctx.globalAlpha = g.a;
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(W, yy); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // 速度线
+    for (const sl of speedLines) {
+      const grad = ctx.createLinearGradient(sl.x, sl.y, sl.x, sl.y + sl.len);
+      grad.addColorStop(0, `rgba(255,255,255,${sl.alpha * sl.life})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = grad; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(sl.x, sl.y); ctx.lineTo(sl.x, sl.y + sl.len); ctx.stroke();
+    }
+
+    // 旧板子（飞走）
+    if (transition) {
+      for (const p of transition.olds) {
+        if (p.alpha > 0.01) drawPlatform(p.x, PLATFORM_Y + p.offset, p.w, p.h, p.color, p.alpha);
+      }
+    }
+
+    // 当前板子（可能有飞入偏移）
+    for (const p of platforms) {
+      const fy = p._flyIn || 0;
+      drawPlatform(p.x, PLATFORM_Y + fy, p.w, p.h, p.color, fy > 0 ? Math.min(1, 1 - fy / FLY_DISTANCE + 0.2) : 1);
+    }
+
+    // 小球阴影
+    const sy = ball.y + 3;
+    if (sy < H) {
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.beginPath();
+      ctx.ellipse(ball.x, sy, BALL_R * ball.scale * 0.9, BALL_R * ball.scale * 0.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 小球
+    const r = BALL_R * ball.scale;
+    ctx.fillStyle = ball.color;
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = ball.color === '#000000' ? '#fff' : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = ball.color === '#000000' ? 2.5 : 1;
+    ctx.stroke();
+
+    // 高光
+    const grad = ctx.createRadialGradient(
+      ball.x - r * 0.3, ball.y - r * 0.35, r * 0.1, ball.x, ball.y, r
+    );
+    grad.addColorStop(0, 'rgba(255,255,255,0.35)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, r, 0, Math.PI * 2); ctx.fill();
+
+    // 分数
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 28px "Microsoft YaHei", "PingFang SC", Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText('分数: ' + score, W / 2, 25);
+
+    // Game Over
+    if (gameOver) {
+      ctx.fillStyle = 'rgba(0,0,0,0.78)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#FF5555';
+      ctx.font = 'bold 54px "Microsoft YaHei", "PingFang SC", Arial, sans-serif';
+      ctx.fillText('Game Over', W / 2, H / 2 - 50);
+      ctx.fillStyle = '#fff';
+      ctx.font = '22px "Microsoft YaHei", "PingFang SC", Arial, sans-serif';
+      ctx.fillText('点击屏幕或按空格键重新开始', W / 2, H / 2 + 25);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.font = '17px "Microsoft YaHei", "PingFang SC", Arial, sans-serif';
+      ctx.fillText('最终分数: ' + score, W / 2, H / 2 + 65);
+    }
+  }
+
+  /* ========== 主循环 ========== */
+  function gameLoop(ts) {
+    if (lastTime === 0) lastTime = ts;
+    let dt = (ts - lastTime) / 1000;
+    if (dt > 0.12) dt = 0.12;
+    lastTime = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(gameLoop);
+  }
+
+  /* ========== 事件 ========== */
+  canvas.addEventListener('mousemove', e => {
+    const r = canvas.getBoundingClientRect();
+    mouseX = (e.clientX - r.left) * (W / r.width);
+  });
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    mouseX = (e.touches[0].clientX - r.left) * (W / r.width);
+  }, { passive: false });
+  canvas.addEventListener('click', () => { if (gameOver) init(); });
+  document.addEventListener('keydown', e => {
+    if ((e.code === 'Space' || e.code === 'KeyR') && gameOver) { e.preventDefault(); init(); }
+  });
+
+  /* ========== 响应式缩放 ========== */
+  function resize() {
+    const maxW = Math.min(window.innerWidth * 0.95, W);
+    const maxH = Math.min(window.innerHeight * 0.92, H);
+    const scale = Math.min(maxW / W, maxH / H);
+    canvas.style.width  = (W * scale) + 'px';
+    canvas.style.height = (H * scale) + 'px';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  init();
+  requestAnimationFrame(gameLoop);
+})();
+</script>
+</body>
+</html>
